@@ -1,0 +1,1990 @@
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/download/1.6.66/main.lua"))();
+local HttpService = game:GetService("HttpService");
+local Config = { data = {}, _dirty = false }
+do
+    local FOLDER = "AAVHUB"
+    local FILE = FOLDER .. "/config.json"
+    local FILE_BAK = FOLDER .. "/config.bak.json"
+
+    local function _ensureFolder()
+        if not makefolder then return end
+        if isfolder and isfolder(FOLDER) then return end
+        pcall(function() makefolder(FOLDER) end)
+    end
+    pcall(_ensureFolder)
+
+    local function tryDecode(path)
+        if isfile and readfile and isfile(path) then
+            local ok, decoded = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+            if ok and type(decoded) == "table" then return decoded end
+        end
+    end
+
+    pcall(function()
+        local d = tryDecode(FILE) or tryDecode(FILE_BAK)
+        if d then Config.data = d end
+    end)
+
+    local function _writeNow()
+        if not writefile then return end
+        pcall(_ensureFolder)
+        local ok, encoded = pcall(function() return HttpService:JSONEncode(Config.data) end)
+        if not ok or type(encoded) ~= "string" or #encoded < 2 then return end
+
+        pcall(function()
+            if isfile and isfile(FILE) then
+                writefile(FILE_BAK, readfile(FILE))
+            end
+        end)
+        local success = pcall(function() writefile(FILE, encoded) end)
+        if success then
+            Config._dirty = false
+        end
+    end
+
+    function Config.save()
+        Config._dirty = true
+        if not writefile then return end
+        _writeNow()
+    end
+
+    function Config.get(key, default)
+        local v = Config.data[key]
+        if v == nil then return default end
+        return v
+    end
+
+    local function _deepEq(a, b)
+        if type(a) == "number" and type(b) == "number" then
+            return math.abs(a - b) < 1e-9
+        end
+        if a == b then return true end
+        if type(a) ~= "table" or type(b) ~= "table" then return false end
+        for k, v in pairs(a) do if not _deepEq(v, b[k]) then return false end end
+        for k, _ in pairs(b) do if a[k] == nil then return false end end
+        return true
+    end
+
+    function Config.set(key, value)
+        if _deepEq(Config.data[key], value) then return end
+        Config.data[key] = value
+        Config._dirty = true
+        Config.save()
+    end
+
+    task.spawn(function()
+        while true do
+            task.wait(45)
+            if writefile then _writeNow() end
+        end
+    end)
+
+    pcall(function()
+        game:BindToClose(function() _writeNow() end)
+    end)
+end
+
+local function toColor3(t, default)
+    if type(t) == "table" and t[1] and t[2] and t[3] then
+        return Color3.fromRGB(t[1], t[2], t[3])
+    end
+    return default
+end
+
+local function fromColor3(c)
+    return {math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255)}
+end
+
+local Players = game:GetService("Players");
+local ReplicatedStorage = game:GetService("ReplicatedStorage");
+local RunService = game:GetService("RunService");
+local UserInputService = game:GetService("UserInputService");
+local Workspace = game:GetService("Workspace");
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait();
+local camera = Workspace.CurrentCamera;
+local ClientGlobals = (pcall(function()
+    return require(ReplicatedStorage.Client.Modules.ClientGlobals);
+end) and require(ReplicatedStorage.Client.Modules.ClientGlobals)) or {};
+local UIElements = {};
+
+
+-- Settings Initializations
+local hitboxEnabled = Config.get("hitboxEnabled", false);
+local hitboxInvisible = Config.get("hitboxInvisible", false);
+local hitboxSize = Config.get("hitboxSize", 10);
+local hitboxColor = toColor3(Config.get("hitboxColor"), Color3.fromRGB(255, 255, 255));
+local espEnabled = Config.get("espEnabled", false);
+local espColor = toColor3(Config.get("espColor"), Color3.fromRGB(255, 0, 0));
+
+getgenv().SilentAim = {
+    Enabled = Config.get("SilentAimEnabled", false),
+    FOV = Config.get("SilentAimFOV", 200),
+    Prediction = Config.get("SilentAimPrediction", 100),
+    Part = Config.get("SilentAimPart", "Head"),
+    HideFOV = false,
+    InternalFOV = 1200
+};
+
+local autoShootNormalEnabled = Config.get("autoShootNormalEnabled", false);
+local autoShootAgresivoEnabled = Config.get("autoShootAgresivoEnabled", false);
+local AutoFarmActive = Config.get("AutoFarmActive", false);
+
+_G.SpeedEnabled = Config.get("SpeedEnabled", false);
+_G.SpeedMultiplier = Config.get("SpeedMultiplier", 0);
+_G.InfiniteJump = Config.get("InfiniteJump", false);
+_G.FOVEnabled = Config.get("FOVEnabled", false);
+_G.WallClimb = Config.get("WallClimb", false);
+_G.AutoTeleport = Config.get("AutoTeleport", false);
+_G.SuperBypass = Config.get("SuperBypass", false);
+
+local killAuraActive = Config.get("killAuraActive", false);
+local silentAimManualEnabled = false;
+local silentAimTargetPart = Config.get("SilentAimPart", "Head");
+local autoShootKnifeEnabled = Config.get("autoShootKnifeEnabled", false);
+local autoShootTargetPart = Config.get("autoShootTargetPart", "Head");
+local turboFPSEnabled = Config.get("TurboFPS", false);
+local savedTheme = Config.get("Theme", "Black");
+local savedInvis = Config.get("Invisible", false);
+local savedAnimPack = Config.get("AnimationPack", "None");
+
+-- ==========================================
+-- SISTEMA DE INTRODUÇÃO
+-- ==========================================
+local function PlayIntro()
+    local TweenService = game:GetService("TweenService")
+    local Players = game:GetService("Players")
+    local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+    local PlayerGui = player:WaitForChild("PlayerGui")
+    -- Criando a ScreenGui da Intro
+    local IntroGui = Instance.new("ScreenGui")
+    IntroGui.Name = "AAVIntro"
+    IntroGui.Parent = PlayerGui
+    IntroGui.DisplayOrder = 9999
+    IntroGui.IgnoreGuiInset = true
+    -- Fundo Escuro (Overlay)
+    local Overlay = Instance.new("Frame")
+    Overlay.Parent = IntroGui
+    Overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+    Overlay.BackgroundTransparency = 1
+    Overlay.Size = UDim2.new(1, 0, 1, 0)
+    Overlay.BorderSizePixel = 0
+    -- Logo
+    local Logo = Instance.new("ImageLabel")
+    Logo.Parent = Overlay
+    Logo.AnchorPoint = Vector2.new(0.5, 0.5)
+    Logo.BackgroundTransparency = 1
+    Logo.Position = UDim2.new(0.5, 0, 0.5, 0)
+    Logo.Size = UDim2.new(0, 150, 0, 150)
+    Logo.ImageTransparency = 1
+    Logo.ScaleType = Enum.ScaleType.Fit
+    -- URL da Imagem Personalizada
+    local introUrl = "https://cdn.discordapp.com/attachments/1486172878218199121/1533610380050436329/93294188-5A8A-45BF-8DA0-1272E198D90B.png?ex=6a711d77&is=6a6fcbf7&hm=9fe43aefbfc081018cb53fcc3df5c47f6993f353b6c1a54d39c777d3e9f33989&"
+    pcall(function()
+        local fileName = "AAV_Intro_Asset.png"
+        if getcustomasset and writefile and readfile then
+            if not isfile(fileName) then 
+                writefile(fileName, game:HttpGet(introUrl)) 
+            end
+            Logo.Image = getcustomasset(fileName)
+        else
+            Logo.Image = introUrl
+        end
+    end)
+    -- Sequência de Animação Síncrona (Bloqueia o script até terminar)
+    -- 1. Aparecer (Fade In)
+    TweenService:Create(Overlay, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0.2}):Play()
+    TweenService:Create(Logo, TweenInfo.new(1.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.new(0, 350, 0, 350), ImageTransparency = 0}):Play()
+    
+    -- Efeito de Faíscas e Cinzas Realistas (Preto e Cinza)
+    task.spawn(function()
+        local startTime = tick()
+        while tick() - startTime < 4.5 do
+            -- Criar Faísca (Agora tons de cinza escuro/preto)
+            for i = 1, 2 do -- Dobrar a quantidade
+                local spark = Instance.new("Frame")
+                spark.Name = "Spark"
+                spark.Parent = Overlay
+                spark.Size = UDim2.new(0, math.random(2, 4), 0, math.random(2, 4))
+                spark.Position = UDim2.new(math.random(), 0, -0.05, 0)
+                -- Tons de preto e cinza muito escuro
+                local darkVal = math.random(5, 30)
+                spark.BackgroundColor3 = Color3.fromRGB(darkVal, darkVal, darkVal)
+                spark.BorderSizePixel = 0
+                
+                -- Criar Cinza
+                local ash = Instance.new("Frame")
+                ash.Name = "Ash"
+                ash.Parent = Overlay
+                ash.Size = UDim2.new(0, math.random(3, 6), 0, math.random(3, 6))
+                ash.Position = UDim2.new(math.random(), 0, -0.05, 0)
+                ash.BackgroundColor3 = (math.random() > 0.5) and Color3.fromRGB(15, 15, 15) or Color3.fromRGB(60, 60, 60)
+                ash.BorderSizePixel = 0
+                ash.BackgroundTransparency = 0.3
+
+                -- Animando Faísca
+                task.spawn(function()
+                    local duration = math.random(8, 15) / 10
+                    local targetX = spark.Position.X.Scale + (math.random() - 0.5) * 0.4
+                    TweenService:Create(spark, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+                        Position = UDim2.new(targetX, 0, 1.1, 0),
+                        BackgroundTransparency = 1,
+                        Rotation = math.random(-360, 360)
+                    }):Play()
+                    task.wait(duration)
+                    spark:Destroy()
+                end)
+
+                -- Animando Cinza
+                task.spawn(function()
+                    local duration = math.random(20, 40) / 10
+                    local targetX = ash.Position.X.Scale + (math.random() - 0.5) * 0.6
+                    TweenService:Create(ash, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                        Position = UDim2.new(targetX, 0, 1.1, 0),
+                        BackgroundTransparency = 1,
+                        Rotation = math.random(-180, 180)
+                    }):Play()
+                    task.wait(duration)
+                    ash:Destroy()
+                end)
+            end
+            task.wait(0.04) -- Mais rápido = mais faíscas
+        end
+    end)
+
+    task.wait(2.3) -- Tempo que a logo fica na tela
+    -- 2. Desaparecer (Fade Out)
+    TweenService:Create(Overlay, TweenInfo.new(1.0, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {BackgroundTransparency = 1}):Play()
+    TweenService:Create(Logo, TweenInfo.new(1.0, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.new(0, 450, 0, 450), ImageTransparency = 1}):Play()
+    task.wait(1.0)
+    IntroGui:Destroy()
+end
+pcall(PlayIntro)
+local Window = WindUI:CreateWindow({Title="AAV HUB",Theme="Dark",Author="@souzaxx & @anarquico13",Folder="AAVHUB",Acrylic=false,Transparent=false,NewElements=true,HideSearchBar=false,OpenButton={Enabled=true,Draggable=true,Title="AAV Hub",CornerRadius=UDim.new(1),Scale=0.8},Topbar={Height=44,ButtonsType="Default"}});
+local Themes = {Black="Dark",Midnight="Midnight",Red="Red",Crimson="Crimson",Amber="Amber",Rose="Rose",Emerald="Emerald",Sky="Sky",Violet="Violet",White="Light",Rainbow="Rainbow",Plant="Plant",Indigo="Indigo",Soft="Mellowsi"};
+WindUI:SetTheme(Themes[savedTheme] or "Dark");
+
+-- Injetando Logo no Espaço Vazio e no Menu de Configurações
+pcall(function()
+    local mainFrame = Window.Window:FindFirstChild("Main", true) or Window.Window:FindFirstChild("Container", true)
+    if mainFrame then
+        local introUrl = "https://cdn.discordapp.com/attachments/1486172878218199121/1533610380050436329/93294188-5A8A-45BF-8DA0-1272E198D90B.png?ex=6a711d77&is=6a6fcbf7&hm=9fe43aefbfc081018cb53fcc3df5c47f6993f353b6c1a54d39c777d3e9f33989&"
+        local fileName = "AAV_Intro_Asset.png"
+        local imageId = (isfile and isfile(fileName) and getcustomasset) and getcustomasset(fileName) or introUrl
+
+        -- Logo do espaço vazio
+        local bgLogo = Instance.new("ImageLabel")
+        bgLogo.Name = "BackgroundLogo"
+        bgLogo.Parent = mainFrame
+        bgLogo.AnchorPoint = Vector2.new(0.5, 0.5)
+        bgLogo.BackgroundTransparency = 1
+        bgLogo.Position = UDim2.new(0.65, 0, 0.5, 0)
+        bgLogo.Size = UDim2.new(0, 200, 0, 200)
+        bgLogo.ImageTransparency = 0.8
+        bgLogo.ScaleType = Enum.ScaleType.Fit
+        bgLogo.ZIndex = 0
+        bgLogo.Image = imageId
+    end
+end)
+local function isEnemy(target)
+	if (target == player) then
+		return false;
+	end
+	local myTeam = player:GetAttribute("Team") or player.Team;
+	local targetTeam = target:GetAttribute("Team") or target.Team;
+	return myTeam ~= targetTeam;
+end
+local function isInLobby()
+	return false;
+end
+local Tabs = {Aim=Window:Tab({Title="Hitbox & ESP",Icon="crosshair"})};
+Tabs.Aim:Section({Title="Hitbox Expander"});
+UIElements.TogHitbox = Tabs.Aim:Toggle({Title="Expand Hitbox",Desc="Expands the collision box of enemies only when they are visible (not behind walls).",Value=hitboxEnabled,Callback=function(s)
+	hitboxEnabled = s;
+	Config.set("hitboxEnabled", s);
+	if not s then
+		for _, v in ipairs(Players:GetPlayers()) do
+			if ((v ~= player) and v.Character and v.Character:FindFirstChild("HumanoidRootPart")) then
+				local hrp = v.Character.HumanoidRootPart;
+				hrp.Size = Vector3.new(2, 2, 1);
+				hrp.Transparency = 1;
+				hrp.Material = Enum.Material.Plastic;
+				hrp.CanCollide = true;
+				local box = hrp:FindFirstChild("AstraHitboxBox");
+				if box then
+					box:Destroy();
+				end
+			end
+		end
+	end
+end});
+	UIElements.TogHbInv = Tabs.Aim:Toggle({Title="Invisible Hitbox",Desc="Hides the giant boxes on enemies.",Value=hitboxInvisible,Callback=function(s)
+		hitboxInvisible = s;
+		Config.set("hitboxInvisible", s);
+	end});
+	UIElements.SliHitbox = Tabs.Aim:Slider({Title="Hitbox Size (Slider)",Step=1,Value={Min=2,Max=50,Default=hitboxSize},Callback=function(v)
+		hitboxSize = v;
+		Config.set("hitboxSize", v);
+	end});
+	Tabs.Aim:Input({Title="Enter Exact Size",Placeholder="Ex: 2, 12, 25...",Callback=function(Text)
+		local num = tonumber(Text);
+		if (num and (num >= 2) and (num <= 50)) then
+			hitboxSize = num;
+			Config.set("hitboxSize", num);
+			pcall(function()
+				UIElements.SliHitbox:Set(num);
+			end);
+		end
+	end});
+	UIElements.ColHitbox = Tabs.Aim:Colorpicker({Title="Hitbox Color",Default=hitboxColor,Callback=function(c)
+		hitboxColor = c;
+		Config.set("hitboxColor", fromColor3(c));
+	end});
+	Tabs.Aim:Section({Title="Enemy Visuals"});
+	UIElements.TogEsp = Tabs.Aim:Toggle({Title="Enable ESP",Desc="esp",Value=espEnabled,Callback=function(s)
+		espEnabled = s;
+		Config.set("espEnabled", s);
+	end});
+	UIElements.ColEsp = Tabs.Aim:Colorpicker({Title="ESP Color",Default=espColor,Callback=function(c)
+		espColor = c;
+		Config.set("espColor", fromColor3(c));
+	end});
+task.spawn(function()
+	if getgenv().AstraLoopRunning then
+		getgenv().AstraLoopRunning = false;
+		task.wait(0.2);
+	end
+	getgenv().AstraLoopRunning = true;
+	local function cleanHitbox(v)
+		if (v and v.Character and v.Character:FindFirstChild("HumanoidRootPart")) then
+			local hrp = v.Character.HumanoidRootPart;
+			hrp.Size = Vector3.new(2, 2, 1);
+			hrp.Transparency = 1;
+			hrp.Material = Enum.Material.Plastic;
+			hrp.CanCollide = true;
+			local box = hrp:FindFirstChild("AstraHitboxBox");
+			if box then
+				box:Destroy();
+			end
+		end
+	end
+	local params = RaycastParams.new();
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	while getgenv().AstraLoopRunning and task.wait(0.16) do
+		if (not hitboxEnabled and not espEnabled) then
+			continue;
+		end
+		local inLobby = isInLobby();
+		for _, v in ipairs(Players:GetPlayers()) do
+			if (v ~= player) then
+				local char = v.Character;
+				local isValidEnemy = isEnemy(v) and char and char:FindFirstChild("Humanoid") and (char.Humanoid.Health > 0);
+				if (espEnabled and isValidEnemy and not inLobby) then
+					local hl = char:FindFirstChild("OnyxESP");
+					if not hl then
+						hl = Instance.new("Highlight");
+						hl.Name = "OnyxESP";
+						hl.FillTransparency = 1;
+						hl.OutlineTransparency = 0;
+						hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop;
+						hl.Parent = char;
+					end
+					hl.OutlineColor = espColor;
+				elseif (char and char:FindFirstChild("OnyxESP")) then
+					char.OnyxESP:Destroy();
+				end
+				if (hitboxEnabled and isValidEnemy and not inLobby and char:FindFirstChild("HumanoidRootPart")) then
+					local hrp = char.HumanoidRootPart;
+					local isVisible = false;
+					if (player.Character and player.Character:FindFirstChild("Head")) then
+						local origin = camera.CFrame.Position;
+						params.FilterDescendantsInstances = {player.Character,char};
+						local result = Workspace:Raycast(origin, hrp.Position - origin, params);
+						isVisible = not result;
+					end
+					local targetSize = (isVisible and Vector3.new(hitboxSize, hitboxSize, hitboxSize)) or Vector3.new(2, 2, 1);
+					if (hrp.Size ~= targetSize) then
+						hrp.Size = targetSize;
+					end
+					if (hrp.CanCollide ~= false) then
+						hrp.CanCollide = false;
+					end
+					local targetColor = (isVisible and hitboxColor) or Color3.fromRGB(255, 50, 50);
+					local targetTrans = ((hitboxInvisible or not isVisible) and 1) or 0.4;
+					if (hrp.Transparency ~= targetTrans) then
+						hrp.Transparency = targetTrans;
+					end
+					if (hrp.Material ~= Enum.Material.ForceField) then
+						hrp.Material = Enum.Material.ForceField;
+					end
+					if (hrp.Color ~= targetColor) then
+						hrp.Color = targetColor;
+					end
+					local box = hrp:FindFirstChild("AstraHitboxBox");
+					if not isVisible then
+						if box then
+							box:Destroy();
+						end
+					else
+						if not box then
+							box = Instance.new("BoxHandleAdornment");
+							box.Name = "AstraHitboxBox";
+							box.Adornee = hrp;
+							box.AlwaysOnTop = true;
+							box.ZIndex = 5;
+							box.Parent = hrp;
+						end
+						if (box.Size ~= hrp.Size) then
+							box.Size = hrp.Size;
+						end
+						if (box.Color3 ~= targetColor) then
+							box.Color3 = targetColor;
+						end
+						local targetBoxTrans = (hitboxInvisible and 1) or 0.2;
+						if (box.Transparency ~= targetBoxTrans) then
+							box.Transparency = targetBoxTrans;
+						end
+						if (box.Visible ~= not hitboxInvisible) then
+							box.Visible = not hitboxInvisible;
+						end
+					end
+				else
+					cleanHitbox(v);
+				end
+			end
+		end
+	end
+end);
+local screenGui = player:FindFirstChild("PlayerGui"):FindFirstChild("AstraScreenGui");
+if not screenGui then
+	screenGui = Instance.new("ScreenGui");
+	screenGui.Name = "AstraScreenGui";
+	screenGui.ResetOnSpawn = false;
+	screenGui.Parent = player:WaitForChild("PlayerGui");
+end
+local function makeDraggableSafe(frame, handle)
+	local dragging, dragInput, dragStart, startPos;
+	handle.InputBegan:Connect(function(input)
+		if ((input.UserInputType == Enum.UserInputType.MouseButton1) or (input.UserInputType == Enum.UserInputType.Touch)) then
+			dragging = true;
+			dragStart = input.Position;
+			startPos = frame.Position;
+			input.Changed:Connect(function()
+				if (input.UserInputState == Enum.UserInputState.End) then
+					dragging = false;
+				end
+			end);
+		end
+	end);
+	handle.InputChanged:Connect(function(input)
+		if ((input.UserInputType == Enum.UserInputType.MouseMovement) or (input.UserInputType == Enum.UserInputType.Touch)) then
+			dragInput = input;
+		end
+	end);
+	UserInputService.InputChanged:Connect(function(input)
+		if ((input == dragInput) and dragging) then
+			local delta = input.Position - dragStart;
+			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y);
+		end
+	end);
+end
+local deadZoneFrame = Instance.new("Frame");
+deadZoneFrame.Size = UDim2.new(0, 150, 0, 150);
+deadZoneFrame.Position = UDim2.new(0.8, -75, 0.8, -75);
+deadZoneFrame.BackgroundColor3 = Color3.fromRGB(255, 50, 50);
+deadZoneFrame.BackgroundTransparency = 0.5;
+deadZoneFrame.Visible = false;
+deadZoneFrame.ZIndex = 100;
+deadZoneFrame.Parent = screenGui;
+Instance.new("UICorner", deadZoneFrame).CornerRadius = UDim.new(0, 16);
+local dzStroke = Instance.new("UIStroke", deadZoneFrame);
+dzStroke.Color = Color3.fromRGB(255, 255, 255);
+dzStroke.Thickness = 2;
+dzStroke.LineJoinMode = Enum.LineJoinMode.Round;
+local dzLabel = Instance.new("TextLabel", deadZoneFrame);
+dzLabel.Size = UDim2.new(1, 0, 1, 0);
+dzLabel.BackgroundTransparency = 1;
+dzLabel.Text = "DEAD ZONE\n(Drag)";
+dzLabel.TextColor3 = Color3.fromRGB(255, 255, 255);
+dzLabel.Font = Enum.Font.GothamBold;
+dzLabel.TextSize = 14;
+dzLabel.TextWrapped = true;
+makeDraggableSafe(deadZoneFrame, deadZoneFrame);
+getgenv().AutoEquipEnabled = false;
+local startPosVector = Vector2.new(0, 0);
+local startTime = 0;
+local CLICK_THRESHOLD = 20;
+local function findWeapon()
+	local backpack = player:FindFirstChild("Backpack");
+	local char = player.Character;
+	if backpack then
+		for _, item in ipairs(backpack:GetChildren()) do
+			if (item:IsA("Tool") and item:FindFirstChild("fire")) then
+				return item;
+			end
+		end
+	end
+	if char then
+		for _, item in ipairs(char:GetChildren()) do
+			if (item:IsA("Tool") and item:FindFirstChild("fire")) then
+				return item;
+			end
+		end
+		local currentTool = char:FindFirstChildOfClass("Tool");
+		if (currentTool and (currentTool:FindFirstChild("Kill") or currentTool:FindFirstChild("ActivateThrowing"))) then
+			return nil;
+		end
+	end
+	return nil;
+end
+local function checkEnemiesForMacro()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if ((p ~= player) and isEnemy(p)) then
+			local pChar = p.Character;
+			if (pChar and pChar:FindFirstChild("Humanoid") and (pChar.Humanoid.Health > 0)) then
+				return true;
+			end
+		end
+	end
+	return false;
+end
+local function executeMacroAction()
+	if not checkEnemiesForMacro() then
+		return;
+	end
+	local char = player.Character;
+	if (not char or not char:FindFirstChild("Humanoid") or (char.Humanoid.Health <= 0)) then
+		return;
+	end
+	local currentTool = char:FindFirstChildOfClass("Tool");
+	if (currentTool and (currentTool:FindFirstChild("Kill") or currentTool:FindFirstChild("ThrowKill") or currentTool:FindFirstChild("ActivateThrowing"))) then
+		return;
+	end
+	local backpack = player:FindFirstChild("Backpack");
+	local weapon = findWeapon();
+	if weapon then
+		task.spawn(function()
+			char.Humanoid:EquipTool(weapon);
+			task.wait(0.04);
+			weapon:Activate();
+			task.wait(0.1);
+			if ((weapon.Parent == char) and backpack) then
+				weapon.Parent = backpack;
+			end
+		end);
+	end
+end
+local silentAimManualEnabled = false;
+local silentAimTargetPart = "Head";
+getgenv().AstraTargetPart = nil;
+getgenv().AstraAutoShootTarget = nil;
+if (hookmetamethod and checkcaller) then
+	local oldNamecall;
+	oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+		local method = getnamecallmethod();
+		local activeTarget = getgenv().AstraTargetPart or getgenv().AstraAutoShootTarget;
+		if (not checkcaller() and activeTarget and activeTarget.Parent) then
+			if ((method == "Raycast") and (self == Workspace)) then
+				local origin, direction, p3 = ...;
+				if ((typeof(direction) == "Vector3") and (direction.Magnitude > 15)) then
+					local newDir = (activeTarget.Position - origin).Unit * 8000;
+					return oldNamecall(self, origin, newDir, p3);
+				end
+			elseif (string.find(method, "FindPartOnRay") and (self == Workspace)) then
+				local ray, p2, p3, p4 = ...;
+				if ((typeof(ray) == "Ray") and (ray.Direction.Magnitude > 15)) then
+					local newRay = Ray.new(ray.Origin, (activeTarget.Position - ray.Origin).Unit * 8000);
+					return oldNamecall(self, newRay, p2, p3, p4);
+				end
+			end
+		end
+		return oldNamecall(self, ...);
+	end);
+end
+task.spawn(function()
+	local params = RaycastParams.new();
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	while task.wait(0.12) do
+		if not silentAimManualEnabled then
+			if not getgenv().AstraAutoShootTarget then
+				getgenv().AstraTargetPart = nil;
+			end
+			continue;
+		end
+		local char = player.Character;
+		if (not char or not char:FindFirstChild("HumanoidRootPart")) then
+			continue;
+		end
+		local closestTargetPart = nil;
+		local shortestDistance = math.huge;
+		local myPos = char.HumanoidRootPart.Position;
+		local headPos = (char:FindFirstChild("Head") and char.Head.Position) or myPos;
+		for _, p in ipairs(Players:GetPlayers()) do
+			if ((p ~= player) and isEnemy(p) and p.Character) then
+				local enemyHum = p.Character:FindFirstChild("Humanoid");
+				if (enemyHum and (enemyHum.Health > 0)) then
+					local partsToScan = {};
+					if (silentAimTargetPart == "Head") then
+						local head = p.Character:FindFirstChild("Head");
+						if head then
+							table.insert(partsToScan, head);
+						end
+					elseif (silentAimTargetPart == "Torso") then
+						for _, partName in ipairs({"UpperTorso","Torso","HumanoidRootPart"}) do
+							local part = p.Character:FindFirstChild(partName);
+							if (part and part:IsA("BasePart")) then
+								table.insert(partsToScan, part);
+							end
+						end
+					else
+						for _, part in ipairs(p.Character:GetChildren()) do
+							if (part:IsA("BasePart") and (part.Name ~= "HumanoidRootPart")) then
+								table.insert(partsToScan, part);
+							end
+						end
+					end
+					params.FilterDescendantsInstances = {char,p.Character};
+					for _, part in ipairs(partsToScan) do
+						local physicalDist = (part.Position - myPos).Magnitude;
+						if (physicalDist < shortestDistance) then
+							local raycastResult = Workspace:Raycast(headPos, part.Position - headPos, params);
+							if not raycastResult then
+								shortestDistance = physicalDist;
+								closestTargetPart = part;
+							end
+						end
+					end
+				end
+			end
+		end
+		getgenv().AstraTargetPart = closestTargetPart;
+	end
+end);
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if (not getgenv().AutoEquipEnabled or gameProcessed) then
+		return;
+	end
+	local char = player.Character;
+	if char then
+		local tool = char:FindFirstChildOfClass("Tool");
+		if (tool and (tool:FindFirstChild("Kill") or tool:FindFirstChild("ThrowKill") or tool:FindFirstChild("ActivateThrowing"))) then
+			return;
+		end
+	end
+	if (input.UserInputType == Enum.UserInputType.MouseButton1) then
+		executeMacroAction();
+	elseif (input.UserInputType == Enum.UserInputType.Touch) then
+		startPosVector = input.Position;
+		startTime = tick();
+	end
+end);
+UserInputService.InputEnded:Connect(function(input, gameProcessed)
+	if (not getgenv().AutoEquipEnabled or gameProcessed) then
+		return;
+	end
+	local char = player.Character;
+	if char then
+		local tool = char:FindFirstChildOfClass("Tool");
+		if (tool and (tool:FindFirstChild("Kill") or tool:FindFirstChild("ThrowKill") or tool:FindFirstChild("ActivateThrowing"))) then
+			return;
+		end
+	end
+	if (input.UserInputType ~= Enum.UserInputType.Touch) then
+		return;
+	end
+	local pos = input.Position;
+	local dzPos = deadZoneFrame.AbsolutePosition;
+	local dzSize = deadZoneFrame.AbsoluteSize;
+	local touchedDeadZone = (pos.X >= dzPos.X) and (pos.X <= (dzPos.X + dzSize.X)) and (pos.Y >= dzPos.Y) and (pos.Y <= (dzPos.Y + dzSize.Y));
+	if touchedDeadZone then
+		return;
+	end
+	if (((input.Position - startPosVector).Magnitude < CLICK_THRESHOLD) and ((tick() - startTime) < 0.25)) then
+		executeMacroAction();
+	end
+end);
+local AimTab = Window:Tab({Title="Combat",Icon="target"});
+AimTab:Section({Title="Macro"});
+AimTab:Toggle({Title="Macro",Desc="Directs bullets to the enemy",Value=false,Callback=function(Value)
+	silentAimManualEnabled = Value;
+	getgenv().AutoEquipEnabled = Value;
+	if not Value then
+		getgenv().AstraTargetPart = nil;
+	end
+end});
+AimTab:Dropdown({Title="Target: Body Part",Values={"Head","Torso","Full Body"},Value=getgenv().SilentAim.Part == "HumanoidRootPart" and "Torso" or "Head",Callback=function(Value)
+	Config.set("SilentAimPart", Value == "Torso" and "HumanoidRootPart" or "Head");
+	silentAimTargetPart = Value;
+end});
+getgenv().AutoEquipEnabled2 = false;
+local startPosVector2 = Vector2.new();
+local startTime2 = 0;
+local CLICK_THRESHOLD2 = 20;
+local function findWeaponMacro2()
+	local backpack = player:FindFirstChild("Backpack");
+	local char = player.Character;
+	if char then
+		local currentTool = char:FindFirstChildOfClass("Tool");
+		if (currentTool and (currentTool:FindFirstChild("Kill") or currentTool:FindFirstChild("ThrowKill") or currentTool:FindFirstChild("ActivateThrowing"))) then
+			return nil;
+		end
+	end
+	if backpack then
+		for _, tool in ipairs(backpack:GetChildren()) do
+			if (tool:IsA("Tool") and tool:FindFirstChild("fire")) then
+				return tool;
+			end
+		end
+	end
+	if char then
+		for _, tool in ipairs(char:GetChildren()) do
+			if (tool:IsA("Tool") and tool:FindFirstChild("fire")) then
+				return tool;
+			end
+		end
+	end
+	return nil;
+end
+local function checkEnemiesForMacro2()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if ((p ~= player) and isEnemy(p)) then
+			local c = p.Character;
+			if (c and c:FindFirstChild("Humanoid") and (c.Humanoid.Health > 0)) then
+				return true;
+			end
+		end
+	end
+	return false;
+end
+local function executeMacro2()
+	if not checkEnemiesForMacro2() then
+		return;
+	end
+	local char = player.Character;
+	if not char then
+		return;
+	end
+	local hum = char:FindFirstChild("Humanoid");
+	if (not hum or (hum.Health <= 0)) then
+		return;
+	end
+	local backpack = player:FindFirstChild("Backpack");
+	local weapon = findWeaponMacro2();
+	if weapon then
+		task.spawn(function()
+			hum:EquipTool(weapon);
+			task.wait(0.04);
+			weapon:Activate();
+			task.wait(0.1);
+			if (backpack and (weapon.Parent == char)) then
+				weapon.Parent = backpack;
+			end
+		end);
+	end
+end
+UserInputService.InputBegan:Connect(function(input, gp)
+	if (gp or not getgenv().AutoEquipEnabled2) then
+		return;
+	end
+	local char = player.Character;
+	if char then
+		local tool = char:FindFirstChildOfClass("Tool");
+		if (tool and (tool:FindFirstChild("Kill") or tool:FindFirstChild("ThrowKill") or tool:FindFirstChild("ActivateThrowing"))) then
+			return;
+		end
+	end
+	if (input.UserInputType == Enum.UserInputType.MouseButton1) then
+		executeMacro2();
+	elseif (input.UserInputType == Enum.UserInputType.Touch) then
+		startPosVector2 = input.Position;
+		startTime2 = tick();
+	end
+end);
+UserInputService.InputEnded:Connect(function(input, gp)
+	if (gp or not getgenv().AutoEquipEnabled2) then
+		return;
+	end
+	local char = player.Character;
+	if char then
+		local tool = char:FindFirstChildOfClass("Tool");
+		if (tool and (tool:FindFirstChild("Kill") or tool:FindFirstChild("ThrowKill") or tool:FindFirstChild("ActivateThrowing"))) then
+			return;
+		end
+	end
+	if (input.UserInputType ~= Enum.UserInputType.Touch) then
+		return;
+	end
+	local pos = input.Position;
+	local dzPos = deadZoneFrame.AbsolutePosition;
+	local dzSize = deadZoneFrame.AbsoluteSize;
+	if ((pos.X >= dzPos.X) and (pos.X <= (dzPos.X + dzSize.X)) and (pos.Y >= dzPos.Y) and (pos.Y <= (dzPos.Y + dzSize.Y))) then
+		return;
+	end
+	if (((input.Position - startPosVector2).Magnitude < CLICK_THRESHOLD2) and ((tick() - startTime2) < 0.25)) then
+		executeMacro2();
+	end
+end);
+AimTab:Toggle({Title="Normal Macro",Desc="Normal",Value=false,Callback=function(Value)
+	getgenv().AutoEquipEnabled2 = Value;
+end});
+local Mouse = player:GetMouse();
+	local fovCircle = Drawing.new("Circle");
+	fovCircle.Thickness = 1.5;
+	fovCircle.Color = Color3.fromRGB(220, 20, 20);
+	fovCircle.Filled = false;
+	fovCircle.Visible = false;
+    local isAdjustingFOV = false;
+    local lastFOVAdjust = 0;
+local function getClosest()
+	local currentFOV = (getgenv().SilentAim.HideFOV and getgenv().SilentAim.InternalFOV) or getgenv().SilentAim.FOV;
+	local targetPart, targetPlayer, closest = nil, nil, currentFOV;
+	for _, p in ipairs(Players:GetPlayers()) do
+		if ((p ~= player) and p.Character and isEnemy(p)) then
+			local char = p.Character;
+			local hrp = char:FindFirstChild("HumanoidRootPart");
+			local part = char:FindFirstChild(getgenv().SilentAim.Part);
+			local hum = char:FindFirstChildOfClass("Humanoid");
+			if (part and hrp and hum and (hum.Health > 0)) then
+				local ray = Ray.new(camera.CFrame.Position, (part.Position - camera.CFrame.Position).Unit * 600);
+				local hit, pos = Workspace:FindPartOnRayWithIgnoreList(ray, {player.Character,camera});
+				local isVisible = hit and hit:IsDescendantOf(char);
+				if isVisible then
+					local screenPos, onScreen = camera:WorldToViewportPoint(part.Position);
+					if onScreen then
+						local mouseDist = (Vector2.new(screenPos.X, screenPos.Y) - Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)).Magnitude;
+						if (mouseDist < closest) then
+							closest = mouseDist;
+							targetPart = part;
+							targetPlayer = p;
+						end
+					end
+				end
+			end
+		end
+	end
+	return targetPart, targetPlayer;
+end
+if (hookmetamethod and checkcaller) then
+	local oldIndex;
+	oldIndex = hookmetamethod(game, "__index", function(self, index)
+		if (not getgenv().SilentAim.Enabled or (self ~= Mouse) or (index ~= "Hit") or checkcaller() or getgenv().AstraAutoShootTarget) then
+			return oldIndex(self, index);
+		end
+		local targetPart, targetPlayer = getClosest();
+		if (targetPart and targetPlayer) then
+			getgenv().AstraTargetPart = targetPart;
+			local predFactor = (getgenv().MacroFiring and 0.02) or (getgenv().SilentAim.Prediction / 100);
+			local velocity = targetPlayer.Character.HumanoidRootPart.AssemblyLinearVelocity;
+			return CFrame.new(targetPart.Position + (velocity * 0.09 * predFactor));
+		else
+			getgenv().AstraTargetPart = nil;
+		end
+		return oldIndex(self, index);
+	end);
+end
+	RunService.RenderStepped:Connect(function()
+		local shouldShowCircle = getgenv().SilentAim.Enabled and (not getgenv().SilentAim.HideFOV or isAdjustingFOV);
+		fovCircle.Visible = shouldShowCircle;
+		fovCircle.Radius = getgenv().SilentAim.FOV;
+		fovCircle.Position = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2);
+	end);
+AimTab:Section({Title="Silent Aim"});
+AimTab:Toggle({Title="Enable Silent Aim",Value=getgenv().SilentAim.Enabled,Callback=function(v)
+	Config.set("SilentAimEnabled", v);
+	getgenv().SilentAim.Enabled = v;
+	if not v then
+		getgenv().AstraTargetPart = nil;
+	end
+end});
+AimTab:Dropdown({Title="Target: Body Part",Values={"Head","Torso","Full Body"},Value=getgenv().SilentAim.Part == "HumanoidRootPart" and "Torso" or "Head",Callback=function(Value)
+	Config.set("SilentAimPart", Value == "Torso" and "HumanoidRootPart" or "Head");
+	if (Value == "Head") then
+		getgenv().SilentAim.Part = "Head";
+	elseif (Value == "Torso") then
+		getgenv().SilentAim.Part = "HumanoidRootPart";
+	else
+		getgenv().SilentAim.Part = "Head";
+	end
+end});
+	AimTab:Slider({Title="FOV Radius",Value={Min=30,Max=1200,Default=getgenv().SilentAim.FOV},Callback=function(v)
+		Config.set("SilentAimFOV", v);
+		getgenv().SilentAim.FOV = v;
+        isAdjustingFOV = true;
+        lastFOVAdjust = tick();
+        task.spawn(function()
+            local myTick = lastFOVAdjust;
+            task.wait(1.5);
+            if lastFOVAdjust == myTick then
+                isAdjustingFOV = false;
+            end
+        end)
+	end});
+AimTab:Slider({Title="Prediction",Value={Min=0,Max=100,Default=getgenv().SilentAim.Prediction},Callback=function(v)
+	Config.set("SilentAimPrediction", v);
+	getgenv().SilentAim.Prediction = v;
+end});
+local backpack = player:WaitForChild("Backpack");
+local function findWeaponAutoShoot()
+	local char = player.Character;
+	local tool = backpack:FindFirstChildOfClass("Tool");
+	if (tool and tool:FindFirstChild("fire")) then
+		return tool;
+	end
+	if char then
+		tool = char:FindFirstChildOfClass("Tool");
+		if (tool and tool:FindFirstChild("fire")) then
+			return tool;
+		end
+	end
+	return nil;
+end
+local normalParts = {"Head","HumanoidRootPart","UpperTorso","Torso"};
+task.spawn(function()
+	local params = RaycastParams.new();
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	while task.wait(0.12) do
+		if (autoShootNormalEnabled or autoShootAgresivoEnabled) then
+			local char = player.Character;
+			if (not char or not char:FindFirstChild("HumanoidRootPart")) then
+				continue;
+			end
+			local weapon = findWeaponAutoShoot();
+			if not weapon then
+				getgenv().AstraAutoShootTarget = nil;
+				continue;
+			end
+			local closestTargetPart = nil;
+			local shortestDistance = math.huge;
+			local myPos = char.HumanoidRootPart.Position;
+			local headPos = (char:FindFirstChild("Head") and char.Head.Position) or myPos;
+			for _, p in ipairs(Players:GetPlayers()) do
+				if ((p ~= player) and isEnemy(p) and p.Character) then
+					local enemyHum = p.Character:FindFirstChild("Humanoid");
+					if (enemyHum and (enemyHum.Health > 0)) then
+						params.FilterDescendantsInstances = {char,p.Character};
+						local function processPartAuto(part)
+							local dist = (part.Position - myPos).Magnitude;
+							if (dist < shortestDistance) then
+								if not Workspace:Raycast(headPos, part.Position - headPos, params) then
+									shortestDistance = dist;
+									closestTargetPart = part;
+								end
+							end
+						end
+						local enemyChar = p.Character;
+						if autoShootAgresivoEnabled then
+							for _, part in ipairs(enemyChar:GetChildren()) do
+								if (part:IsA("BasePart") and (part.Name ~= "HumanoidRootPart")) then
+									processPartAuto(part);
+								end
+							end
+						else
+							for _, partName in ipairs(normalParts) do
+								local part = enemyChar:FindFirstChild(partName);
+								if (part and part:IsA("BasePart")) then
+									processPartAuto(part);
+								end
+							end
+						end
+					end
+				end
+			end
+			if closestTargetPart then
+				getgenv().AstraAutoShootTarget = closestTargetPart;
+				pcall(function()
+					weapon:Activate();
+					task.delay(0.04, function()
+						if (weapon.Parent == char) then
+							weapon:Deactivate();
+						end
+					end);
+				end);
+				task.wait(0.15);
+			else
+				getgenv().AstraAutoShootTarget = nil;
+			end
+		else
+			getgenv().AstraAutoShootTarget = nil;
+		end
+	end
+end);
+AimTab:Section({Title="Auto Shoot"});
+AimTab:Toggle({Title="Auto Shoot",Desc="Automatically shoots.",Value=autoShootNormalEnabled,Callback=function(Value)
+	autoShootNormalEnabled = Value;
+	Config.set("autoShootNormalEnabled", Value);
+	autoShootNormalEnabled = Value;
+	if not Value then
+		getgenv().AstraAutoShootTarget = nil;
+	end
+end});
+AimTab:Toggle({Title="Aggressive Auto Shoot",Desc="More aggressive.",Value=autoShootAgresivoEnabled,Callback=function(Value)
+	autoShootAgresivoEnabled = Value;
+	Config.set("autoShootAgresivoEnabled", Value);
+	autoShootAgresivoEnabled = Value;
+	if not Value then
+		getgenv().AstraAutoShootTarget = nil;
+	end
+end});
+local AutoFarmTab = Window:Tab({Title="Auto Farm 💰",Icon="coins"});
+AutoFarmTab:Section({Title="Automatic Functions"});
+AutoFarmTab:Toggle({Title="Auto Farm 💰",Value=AutoFarmActive,Callback=function(state)
+	AutoFarmActive = state;
+	Config.set("AutoFarmActive", state);
+	AutoFarmActive = state;
+	if AutoFarmActive then
+		task.spawn(function()
+			local container = Workspace:WaitForChild("SpawnablesClient");
+			while AutoFarmActive do
+				for _, obj in ipairs(container:GetChildren()) do
+					if AutoFarmActive then
+						local touchPart = obj:FindFirstChild("Touch");
+						if (touchPart and player.Character and player.Character:FindFirstChild("HumanoidRootPart")) then
+							pcall(function()
+								firetouchinterest(player.Character.HumanoidRootPart, touchPart, 0);
+								firetouchinterest(player.Character.HumanoidRootPart, touchPart, 1);
+							end);
+						end
+					end
+				end
+				task.wait(0.45);
+			end
+		end);
+	end
+end});
+AutoFarmTab:Section({Title="Player"});
+AutoFarmTab:Toggle({Title="Enable Speed",Value=_G.SpeedEnabled,Callback=function(state)
+	_G.SpeedEnabled = state;
+	Config.set("SpeedEnabled", state);
+	_G.SpeedEnabled = state;
+end});
+AutoFarmTab:Slider({Title="Speed Slider",Value={Min=0,Max=100,Default=_G.SpeedMultiplier * 100},Callback=function(v)
+	_G.SpeedMultiplier = v / 100;
+	Config.set("SpeedMultiplier", _G.SpeedMultiplier);
+	_G.SpeedMultiplier = v / 100;
+end});
+RunService.RenderStepped:Connect(function()
+	if (_G.SpeedEnabled and (_G.SpeedMultiplier > 0)) then
+		local char = player.Character;
+		local hum = char and char:FindFirstChildOfClass("Humanoid");
+		local hrp = char and char:FindFirstChild("HumanoidRootPart");
+		if (hrp and hum and (hum.MoveDirection.Magnitude > 0)) then
+			hrp.CFrame = hrp.CFrame + (hum.MoveDirection * _G.SpeedMultiplier);
+		end
+	end
+end);
+AutoFarmTab:Toggle({Title="Infinite Jump",Value=_G.InfiniteJump,Callback=function(state)
+	_G.InfiniteJump = state;
+	Config.set("InfiniteJump", state);
+	_G.InfiniteJump = state;
+end});
+UserInputService.JumpRequest:Connect(function()
+	if _G.InfiniteJump then
+		local char = player.Character;
+		if char then
+			local hum = char:FindFirstChildOfClass("Humanoid");
+			if hum then
+				hum:ChangeState("Jumping");
+			end
+		end
+	end
+end);
+	local DefaultFOV = 70;
+    local savedFOV = Config.get("FOVValue", 70);
+    if _G.FOVEnabled then
+        camera.FieldOfView = savedFOV;
+    end
+	AutoFarmTab:Toggle({Title="Enable FOV",Value=_G.FOVEnabled,Callback=function(state)
+		_G.FOVEnabled = state;
+		Config.set("FOVEnabled", state);
+		_G.FOVEnabled = state;
+		if not state then
+			camera.FieldOfView = DefaultFOV;
+        else
+            camera.FieldOfView = Config.get("FOVValue", 70);
+		end
+	end});
+	AutoFarmTab:Slider({Title="FOV Value",Value={Min=70,Max=120,Default=savedFOV},Callback=function(v)
+		Config.set("FOVValue", v);
+		if _G.FOVEnabled then
+			camera.FieldOfView = v;
+		end
+	end});
+AutoFarmTab:Toggle({Title="Wall Climb",Value=_G.WallClimb,Callback=function(state)
+	_G.WallClimb = state;
+	Config.set("WallClimb", state);
+	_G.WallClimb = state;
+end});
+RunService.RenderStepped:Connect(function()
+	if _G.WallClimb then
+		local char = player.Character;
+		local hum = char and char:FindFirstChildOfClass("Humanoid");
+		local hrp = char and char:FindFirstChild("HumanoidRootPart");
+		if (hum and hrp and (hum.MoveDirection.Magnitude > 0)) then
+			hrp.Velocity = Vector3.new(hrp.Velocity.X, 25, hrp.Velocity.Z);
+		end
+	end
+end);
+local SelectedTargetName = nil;
+local LastTeleportedCharacter = nil;
+local MoveTab = Window:Tab({Title="Movement",Icon="move"});
+MoveTab:Section({Title="Teleport to Players"});
+local function GetPlayerList()
+	local list = {};
+	for _, v in ipairs(Players:GetPlayers()) do
+		if (v ~= player) then
+			table.insert(list, v.Name);
+		end
+	end
+	return ((#list > 0) and list) or {"Waiting for players..."};
+end
+local PlayerDropdown = MoveTab:Dropdown({Title="Select Player",List=GetPlayerList(),Callback=function(Option)
+	SelectedTargetName = Option;
+end});
+MoveTab:Button({Title="🔄 Refresh List",Callback=function()
+	PlayerDropdown:Refresh(GetPlayerList());
+end});
+task.spawn(function()
+	while true do
+		task.wait(0.45);
+		if (_G.AutoTeleport and SelectedTargetName) then
+			local targetPlayer = Players:FindFirstChild(SelectedTargetName);
+			local targetChar = targetPlayer and targetPlayer.Character;
+			local targetHRP = targetChar and targetChar:FindFirstChild("HumanoidRootPart");
+			local myChar = player.Character;
+			local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart");
+			if (targetChar and targetHRP and myHRP and (targetChar ~= LastTeleportedCharacter)) then
+				myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3);
+				LastTeleportedCharacter = targetChar;
+			end
+		end
+	end
+end);
+MoveTab:Toggle({Title="Teleport Player",Value=_G.AutoTeleport,Callback=function(state)
+	_G.AutoTeleport = state;
+	Config.set("AutoTeleport", state);
+	_G.AutoTeleport = state;
+end});
+MoveTab:Section({Title="Anti-Counter"});
+MoveTab:Toggle({Title="Anti Counter",Value=Config.get("SuperBypass", false),Callback=function(state)
+	_G.SuperBypass = state;
+	Config.set("SuperBypass", state);
+	_G.SuperBypass = state;
+	if state then
+		task.spawn(function()
+			while _G.SuperBypass do
+				pcall(function()
+					local char = player.Character;
+					if char then
+						for _, v in ipairs(char:GetDescendants()) do
+							if v:IsA("BasePart") then
+								v.Anchored = false;
+							end
+						end
+						local hum = char:FindFirstChildOfClass("Humanoid");
+						if (hum and (hum.WalkSpeed < 10)) then
+							hum.WalkSpeed = 16;
+						end
+					end
+				end);
+				task.wait(0.12);
+			end
+		end);
+	end
+end});
+AimTab:Section({Title="Knife"});
+local CONFIG = {Distance=9,SpinSpeed=6,Hitbox=15,HitboxDelay=0.25,AttackDistance=12};
+local currentTarget = nil;
+local mapReady = false;
+local roundStarted = false;
+local lastHitboxUpdate = 0;
+if (ClientGlobals.RunningGames and ClientGlobals.RunningGames.ListenRaw) then
+	ClientGlobals.RunningGames:ListenRaw(function(data)
+		mapReady = false;
+		for _, gameData in pairs(data) do
+			if ((gameData.Phase == "InGame") and (gameData.RoundStarted == false) and (gameData.Protection == nil) and not gameData.RoundEnded and not gameData.CurrentRoundEnded) then
+				mapReady = true;
+				break;
+			end
+		end
+	end);
+end
+player:GetAttributeChangedSignal("Map"):Connect(function()
+	if isInLobby() then
+		mapReady = false;
+		roundStarted = false;
+		currentTarget = nil;
+	end
+end);
+player.CharacterAdded:Connect(function()
+	currentTarget = nil;
+end);
+AimTab:Toggle({Title="KillAura",Desc="Warning: may get you banned",Value=killAuraActive,Callback=function(Value)
+	killAuraActive = Value;
+	Config.set("killAuraActive", Value);
+	killAuraActive = Value;
+	if not Value then
+		currentTarget = nil;
+	end
+end});
+local function applyExtendedHitbox()
+	if isInLobby() then
+		return;
+	end
+	if ((tick() - lastHitboxUpdate) < 0.25) then
+		return;
+	end
+	lastHitboxUpdate = tick();
+	local map = player:GetAttribute("Map");
+	local gameId = player:GetAttribute("Game");
+	for _, p in ipairs(Players:GetPlayers()) do
+		if ((p ~= player) and isEnemy(p)) then
+			local character = p.Character;
+			if character then
+				local enemyMap = p:GetAttribute("Map");
+				local enemyGame = p:GetAttribute("Game");
+				if ((enemyMap == map) and (enemyGame == gameId)) then
+					local enemyRoot = character:FindFirstChild("HumanoidRootPart");
+					local enemyHumanoid = character:FindFirstChildOfClass("Humanoid");
+					if (enemyRoot and enemyHumanoid and (enemyHumanoid.Health > 0)) then
+						pcall(function()
+							enemyRoot.Size = Vector3.new(CONFIG.Hitbox, CONFIG.Hitbox, CONFIG.Hitbox);
+							enemyRoot.Transparency = 1;
+							enemyRoot.CanCollide = false;
+						end);
+					end
+				end
+			end
+		end
+	end
+end
+local function getEnemyByMap()
+	if isInLobby() then
+		return nil;
+	end
+	local map = player:GetAttribute("Map");
+	local gameId = player:GetAttribute("Game");
+	local myCharacter = player.Character;
+	if not myCharacter then
+		return nil;
+	end
+	local myRoot = myCharacter:FindFirstChild("HumanoidRootPart");
+	if not myRoot then
+		return nil;
+	end
+	local closestEnemy = nil;
+	local smallestDistance = math.huge;
+	for _, p in ipairs(Players:GetPlayers()) do
+		if ((p ~= player) and isEnemy(p)) then
+			if ((p:GetAttribute("Map") == map) and (p:GetAttribute("Game") == gameId)) then
+				local character = p.Character;
+				if character then
+					local enemyRoot = character:FindFirstChild("HumanoidRootPart");
+					local humanoid = character:FindFirstChildOfClass("Humanoid");
+					if (enemyRoot and humanoid and (humanoid.Health > 0)) then
+						local distance = (enemyRoot.Position - myRoot.Position).Magnitude;
+						if (distance < smallestDistance) then
+							smallestDistance = distance;
+							closestEnemy = enemyRoot;
+						end
+					end
+				end
+			end
+		end
+	end
+	return closestEnemy;
+end
+local raycastParams = RaycastParams.new();
+raycastParams.FilterType = Enum.RaycastFilterType.Blacklist;
+local function hasWall(origin, destination)
+	raycastParams.FilterDescendantsInstances = {player.Character};
+	local direction = destination - origin;
+	local result = workspace:Raycast(origin, direction, raycastParams);
+	return result ~= nil;
+end
+local function updateTarget()
+	local targetRoot = nil;
+	if (currentTarget and currentTarget.Parent) then
+		local currentHum = currentTarget.Parent:FindFirstChildOfClass("Humanoid");
+		local currentP = Players:GetPlayerFromCharacter(currentTarget.Parent);
+		local currentMap = player:GetAttribute("Map");
+		local currentGame = player:GetAttribute("Game");
+		if (currentHum and (currentHum.Health > 0) and currentP and (currentP:GetAttribute("Map") == currentMap) and (currentP:GetAttribute("Game") == currentGame)) then
+			targetRoot = currentTarget;
+		end
+	end
+	if not targetRoot then
+		targetRoot = getEnemyByMap();
+		currentTarget = targetRoot;
+	end
+	return targetRoot;
+end
+task.spawn(function()
+	while player:GetAttribute("Map") == nil do
+		player:GetAttributeChangedSignal("Map"):Wait();
+	end
+	while true do
+		task.wait(0.05);
+		if (killAuraActive and (mapReady or true) and not isInLobby()) then
+			applyExtendedHitbox();
+			local targetRoot = updateTarget();
+			if (targetRoot and targetRoot.Parent) then
+				local character = player.Character;
+				if (character and character:FindFirstChild("HumanoidRootPart")) then
+					local rootPart = character.HumanoidRootPart;
+					local equippedTool = character:FindFirstChildOfClass("Tool") or backpack:FindFirstChildOfClass("Tool");
+					if equippedTool then
+						if (equippedTool.Parent ~= character) then
+							equippedTool.Parent = character;
+							task.wait();
+						end
+						local handle = equippedTool:FindFirstChild("Handle");
+						local killEvent = equippedTool:FindFirstChild("Kill") or (handle and handle:FindFirstChild("Kill")) or equippedTool:FindFirstChild("ThrowKill") or (handle and handle:FindFirstChild("ThrowKill"));
+						local enemyHumanoid = targetRoot.Parent and targetRoot.Parent:FindFirstChildOfClass("Humanoid");
+						if (not enemyHumanoid or (enemyHumanoid.Health <= 0)) then
+							currentTarget = getEnemyByMap();
+							if not currentTarget then
+								continue;
+							end
+							enemyHumanoid = currentTarget.Parent:FindFirstChildOfClass("Humanoid");
+							if (not enemyHumanoid or (enemyHumanoid.Health <= 0)) then
+								continue;
+							end
+						end
+						pcall(function()
+							local enemyDistance = (rootPart.Position - targetRoot.Position).Magnitude;
+							local distance = math.clamp(enemyDistance * 0.6, 6, 10);
+							local direction = (rootPart.Position - targetRoot.Position).Unit;
+							local lateral = Vector3.new(-direction.Z, 0, direction.X);
+							local offset = (direction * distance * 0.4) + (lateral * math.sin(tick() * CONFIG.SpinSpeed) * distance);
+							local velocity = targetRoot.AssemblyLinearVelocity;
+							local prediction = velocity * 0.18;
+							local destination = targetRoot.Position + prediction + offset;
+							if hasWall(rootPart.Position, destination) then
+								local newOffset = lateral * CONFIG.Distance;
+								destination = targetRoot.Position + newOffset;
+								if hasWall(rootPart.Position, destination) then
+									newOffset = -lateral * CONFIG.Distance;
+									destination = targetRoot.Position + newOffset;
+								end
+							end
+							if ((rootPart.Position - destination).Magnitude > 1) then
+								rootPart.CFrame = CFrame.new(destination, targetRoot.Position);
+							end
+							if (killEvent and killEvent:IsA("RemoteEvent")) then
+								killEvent:FireServer(enemyHumanoid);
+							end
+							equippedTool:Activate();
+						end);
+					end
+				end
+			else
+				currentTarget = nil;
+			end
+		else
+			currentTarget = nil;
+			task.wait(0.3);
+		end
+	end
+end);
+local autoShootKnifeEnabled = false;
+local autoShootTargetPart = "Head";
+local isAttackingWithKnife = false;
+local KNIFE_HITBOX = 18;
+local predictionPart = Instance.new("Part");
+predictionPart.Name = "AAVPredictionPart";
+predictionPart.Size = Vector3.new(0.2, 0.2, 0.2);
+predictionPart.Transparency = 1;
+predictionPart.Anchored = true;
+predictionPart.CanCollide = false;
+predictionPart.CanQuery = false;
+predictionPart.CanTouch = false;
+predictionPart.Parent = Workspace;
+pcall(function()
+	getgenv().AAVTargetPart = nil;
+end);
+local function isThePistol(item)
+	if not item:IsA("Tool") then
+		return false;
+	end
+	if (item:FindFirstChild("Throw", true) or item:FindFirstChild("KnifeClient", true) or item:FindFirstChild("KnifeServer", true)) then
+		return false;
+	end
+	local name = string.lower(item.Name);
+	local ignore = {"combat","fist","wallet","phone","punch","boombox","radio","knife","blade","cuchillo","dagger","kunai","sword","toy","juguete","pizza","burger","teddy","balloon","drink","food"};
+	for _, word in ipairs(ignore) do
+		if string.find(name, word) then
+			return false;
+		end
+	end
+	return true;
+end
+local function applyEnemyHitbox(char)
+	local hrp = char and char:FindFirstChild("HumanoidRootPart");
+	if not hrp then
+		return;
+	end
+	pcall(function()
+		hrp.Size = Vector3.new(KNIFE_HITBOX, KNIFE_HITBOX, KNIFE_HITBOX);
+		hrp.Transparency = 1;
+		hrp.CanCollide = false;
+	end);
+end
+local function cleanEnemyHitbox(char)
+	local hrp = char and char:FindFirstChild("HumanoidRootPart");
+	if not hrp then
+		return;
+	end
+	pcall(function()
+		hrp.Size = Vector3.new(2, 2, 1);
+		hrp.Transparency = 1;
+		hrp.CanCollide = true;
+	end);
+end
+if (hookmetamethod and checkcaller) then
+	local oldNamecallKnife;
+	oldNamecallKnife = hookmetamethod(game, "__namecall", function(self, ...)
+		local method = getnamecallmethod();
+		if (not checkcaller() and getgenv().YisusTargetPart and isAttackingWithKnife) then
+			local target = getgenv().YisusTargetPart;
+			if (target and target.Parent) then
+				if ((method == "Raycast") and (self == Workspace)) then
+					local origin, direction, p3 = ...;
+					if (typeof(direction) == "Vector3") then
+						local newDir = (target.Position - origin).Unit * 8000;
+						return oldNamecallKnife(self, origin, newDir, p3);
+					end
+				elseif (string.find(method, "FindPartOnRay") and (self == Workspace)) then
+					local ray, p2, p3, p4 = ...;
+					if (typeof(ray) == "Ray") then
+						local newRay = Ray.new(ray.Origin, (target.Position - ray.Origin).Unit * 8000);
+						return oldNamecallKnife(self, newRay, p2, p3, p4);
+					end
+				end
+			end
+		end
+		return oldNamecallKnife(self, ...);
+	end);
+	local oldIndexKnife;
+	oldIndexKnife = hookmetamethod(game, "__index", function(t, k)
+		if (not checkcaller() and (t == Mouse) and getgenv().YisusTargetPart and isAttackingWithKnife) then
+			if ((k == "Hit") or (k == "hit")) then
+				return getgenv().YisusTargetPart.CFrame;
+			elseif ((k == "Target") or (k == "target")) then
+				return getgenv().YisusTargetPart;
+			end
+		end
+		return oldIndexKnife(t, k);
+	end);
+end
+task.spawn(function()
+	local params = RaycastParams.new();
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	local lastHitboxChars = {};
+	while true do
+		if autoShootKnifeEnabled then
+			local char = player.Character;
+			if (not char or not char:FindFirstChild("HumanoidRootPart")) then
+				getgenv().YisusTargetPart = nil;
+				isAttackingWithKnife = false;
+				task.wait(0.02);
+				continue;
+			end
+			local weapon = char:FindFirstChildOfClass("Tool");
+			if (not weapon or not weapon:FindFirstChild("Handle") or isThePistol(weapon)) then
+				getgenv().AAVTargetPart = nil;
+				isAttackingWithKnife = false;
+				task.wait(0.02);
+				continue;
+			end
+			local hum = char:FindFirstChildOfClass("Humanoid");
+			local myHRP = char.HumanoidRootPart;
+			local myPos = myHRP.Position;
+			local origin = myPos;
+			if (char:FindFirstChild("Head") and hum and (hum.FloorMaterial ~= Enum.Material.Air)) then
+				origin = char.Head.Position;
+			end
+			local potentialTargets = {};
+			local currentHitboxChars = {};
+			for _, p in ipairs(Players:GetPlayers()) do
+				if ((p ~= player) and isEnemy(p) and p.Character) then
+					local enemyHum = p.Character:FindFirstChild("Humanoid");
+					if (enemyHum and (enemyHum.Health > 0)) then
+						applyEnemyHitbox(p.Character);
+						currentHitboxChars[p.Character] = true;
+						local partsToScan = {};
+						if (autoShootTargetPart == "Head") then
+							partsToScan = {"HumanoidRootPart","Head","UpperTorso","Torso"};
+						elseif (autoShootTargetPart == "Torso") then
+							partsToScan = {"HumanoidRootPart","UpperTorso","Torso","LowerTorso"};
+						else
+							partsToScan = {"HumanoidRootPart","Head","UpperTorso","LowerTorso","Torso","LeftUpperArm","RightUpperArm","LeftUpperLeg","RightUpperLeg","LeftArm","RightArm","LeftLeg","RightLeg"};
+						end
+						for _, partName in ipairs(partsToScan) do
+							local part = p.Character:FindFirstChild(partName);
+							if (part and part:IsA("BasePart")) then
+								local priority = ((partName == "HumanoidRootPart") and 0) or 1;
+								table.insert(potentialTargets, {Part=part,Dist=(part.Position - myPos).Magnitude,Char=p.Character,Priority=priority});
+							end
+						end
+					end
+				end
+			end
+			for oldChar, _ in pairs(lastHitboxChars) do
+				if not currentHitboxChars[oldChar] then
+					cleanEnemyHitbox(oldChar);
+				end
+			end
+			lastHitboxChars = currentHitboxChars;
+			table.sort(potentialTargets, function(a, b)
+				if (a.Priority ~= b.Priority) then
+					return a.Priority < b.Priority;
+				end
+				return a.Dist < b.Dist;
+			end);
+			local closestTargetPart = nil;
+			local closestEnemyChar = nil;
+			for _, obj in ipairs(potentialTargets) do
+				local part = obj.Part;
+				params.FilterDescendantsInstances = {char,obj.Char};
+				local sizeX, sizeY = part.Size.X / 2.05, part.Size.Y / 2.05;
+				local cf = part.CFrame;
+				local visible = not Workspace:Raycast(origin, cf.Position - origin, params);
+				if not visible then
+					visible = not Workspace:Raycast(origin, (cf * CFrame.new(sizeX, 0, 0)).Position - origin, params);
+				end
+				if not visible then
+					visible = not Workspace:Raycast(origin, (cf * CFrame.new(-sizeX, 0, 0)).Position - origin, params);
+				end
+				if not visible then
+					visible = not Workspace:Raycast(origin, (cf * CFrame.new(0, sizeY, 0)).Position - origin, params);
+				end
+				if not visible then
+					visible = not Workspace:Raycast(origin, (cf * CFrame.new(0, -sizeY, 0)).Position - origin, params);
+				end
+				if visible then
+					closestTargetPart = part;
+					closestEnemyChar = obj.Char;
+					break;
+				end
+			end
+			if (closestTargetPart and closestEnemyChar) then
+				local enemyHRP = closestEnemyChar:FindFirstChild("HumanoidRootPart");
+				local finalTarget = closestTargetPart;
+				if enemyHRP then
+					local velocity = enemyHRP.AssemblyLinearVelocity;
+					local speed = velocity.Magnitude;
+					local predictionTime = (hum and (hum.FloorMaterial == Enum.Material.Air) and 0.18) or 0.12;
+					if (speed > 0.5) then
+						predictionPart.CFrame = CFrame.new(enemyHRP.Position + (velocity * predictionTime));
+						finalTarget = predictionPart;
+					else
+						finalTarget = enemyHRP;
+					end
+				end
+				getgenv().AAVTargetPart = finalTarget;
+				isAttackingWithKnife = true;
+				pcall(function()
+					weapon:Activate();
+					task.delay(0.004, function()
+						if (weapon.Parent == char) then
+							weapon:Deactivate();
+						end
+						isAttackingWithKnife = false;
+					end);
+				end);
+				task.wait(0.008);
+			else
+				getgenv().AAVTargetPart = nil;
+				isAttackingWithKnife = false;
+				task.wait(0.03);
+			end
+		else
+			for oldChar, _ in pairs(lastHitboxChars) do
+				cleanEnemyHitbox(oldChar);
+			end
+			lastHitboxChars = {};
+			getgenv().AAVTargetPart = nil;
+			isAttackingWithKnife = false;
+			task.wait(0.08);
+		end
+	end
+end);
+	AimTab:Toggle({Title="Auto Shoot (Knife)",Value=autoShootKnifeEnabled,Callback=function(Value)
+		autoShootKnifeEnabled = Value;
+		Config.set("autoShootKnifeEnabled", Value);
+		if not Value then
+			getgenv().AAVTargetPart = nil;
+			isAttackingWithKnife = false;
+		end
+	end});
+	AimTab:Dropdown({Title="Target: Body Part",Values={"Head","Torso","Full Body"},Value=autoShootTargetPart == "HumanoidRootPart" and "Torso" or "Head",Callback=function(Value)
+		local part = Value == "Torso" and "HumanoidRootPart" or "Head";
+		Config.set("autoShootTargetPart", part);
+		autoShootTargetPart = part;
+	end});
+local InvisActive = false;
+local InvisFrame, InvisBtn, InvisStroke;
+local Theme = {Ghost=Color3.fromRGB(140, 50, 255)};
+local InvisGui = Instance.new("ScreenGui");
+InvisGui.Name = "NexusInvisBtn";
+InvisGui.Parent = game:GetService("CoreGui");
+InvisGui.IgnoreGuiInset = true;
+InvisGui.ResetOnSpawn = false;
+InvisFrame = Instance.new("Frame");
+InvisFrame.Parent = InvisGui;
+InvisFrame.Size = UDim2.new(0, 80, 0, 30);
+InvisFrame.Position = UDim2.new(0.7, 0, 0.6, 0);
+InvisFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30);
+InvisFrame.BackgroundTransparency = 0.5;
+InvisFrame.BorderSizePixel = 0;
+InvisFrame.Visible = false;
+local corner = Instance.new("UICorner");
+corner.CornerRadius = UDim.new(0, 6);
+corner.Parent = InvisFrame;
+InvisStroke = Instance.new("UIStroke");
+InvisStroke.Parent = InvisFrame;
+InvisStroke.Color = Theme.Ghost;
+InvisStroke.Thickness = 1.5;
+InvisBtn = Instance.new("TextButton");
+InvisBtn.Parent = InvisFrame;
+InvisBtn.Size = UDim2.new(1, 0, 1, 0);
+InvisBtn.BackgroundTransparency = 1;
+InvisBtn.Text = "INVISIBLE";
+InvisBtn.TextColor3 = Theme.Ghost;
+InvisBtn.Font = Enum.Font.GothamBlack;
+InvisBtn.TextSize = 11;
+local function SetInvisState(state)
+	InvisActive = state;
+	InvisFrame.Visible = state;
+	if not state then
+		InvisActive = false;
+		InvisBtn.Text = "INVISIBLE";
+		InvisBtn.TextColor3 = Theme.Ghost;
+		InvisStroke.Color = Theme.Ghost;
+		if game.Players.LocalPlayer.Character then
+			for _, v in pairs(game.Players.LocalPlayer.Character:GetDescendants()) do
+				if (v:IsA("BasePart") and (v.Transparency == 0.5)) then
+					v.Transparency = 0;
+				end
+			end
+		end
+	end
+end
+local function ToggleInvis()
+	if not InvisFrame.Visible then
+		return;
+	end
+	InvisActive = not InvisActive;
+	if InvisActive then
+		InvisBtn.Text = "ACTIVE";
+		InvisBtn.TextColor3 = Color3.fromRGB(0, 255, 100);
+		InvisStroke.Color = Color3.fromRGB(0, 255, 100);
+		if game.Players.LocalPlayer.Character then
+			for _, v in pairs(game.Players.LocalPlayer.Character:GetDescendants()) do
+				if (v:IsA("BasePart") and (v.Transparency == 0)) then
+					v.Transparency = 0.5;
+				end
+			end
+		end
+	else
+		InvisBtn.Text = "INVISIBLE";
+		InvisBtn.TextColor3 = Theme.Ghost;
+		InvisStroke.Color = Theme.Ghost;
+		if game.Players.LocalPlayer.Character then
+			for _, v in pairs(game.Players.LocalPlayer.Character:GetDescendants()) do
+				if (v:IsA("BasePart") and (v.Transparency == 0.5)) then
+					v.Transparency = 0;
+				end
+			end
+		end
+	end
+end
+InvisBtn.MouseButton1Click:Connect(ToggleInvis);
+game:GetService("RunService").Heartbeat:Connect(function()
+	if (InvisActive and InvisFrame.Visible) then
+		local Char = game.Players.LocalPlayer.Character;
+		if Char then
+			local Root = Char:FindFirstChild("HumanoidRootPart");
+			local Hum = Char:FindFirstChild("Humanoid");
+			if (Root and Hum) then
+				local oldCF = Root.CFrame;
+				local oldCamOffset = Hum.CameraOffset;
+				local invisCF = oldCF * CFrame.new(0, -200000, 0);
+				Root.CFrame = invisCF;
+				Hum.CameraOffset = invisCF:ToObjectSpace(CFrame.new(oldCF.Position)).Position;
+				game:GetService("RunService").RenderStepped:Wait();
+				Root.CFrame = oldCF;
+				Hum.CameraOffset = oldCamOffset;
+			end
+		end
+	end
+end);
+game.Players.LocalPlayer.CharacterAdded:Connect(function(character)
+	if InvisFrame.Visible then
+		InvisActive = false;
+		InvisBtn.Text = "INVISIBLE";
+		InvisBtn.TextColor3 = Theme.Ghost;
+		InvisStroke.Color = Theme.Ghost;
+	end
+end);
+task.spawn(function()
+	local TweenService = game:GetService("TweenService");
+	while true do
+		if (InvisFrame and InvisFrame.Visible and not InvisActive) then
+			local t1 = TweenService:Create(InvisStroke, TweenInfo.new(1, Enum.EasingStyle.Sine), {Transparency=0.4});
+			t1:Play();
+			t1.Completed:Wait();
+			local t2 = TweenService:Create(InvisStroke, TweenInfo.new(1, Enum.EasingStyle.Sine), {Transparency=0});
+			t2:Play();
+			t2.Completed:Wait();
+		else
+			task.wait(0.5);
+		end
+	end
+end);
+	AimTab:Toggle({Title="Invisible",Desc="AAVHub.",Value=savedInvis,Callback=function(Value)
+		SetInvisState(Value);
+		Config.set("Invisible", Value);
+	end});
+    if savedInvis then SetInvisState(true) end
+local AnimsTab = Window:Tab({Title="Animations",Icon="user"});
+AnimsTab:Section({Title="Animation Packs"});
+local dropdownRef;
+local currentActivePack = nil;
+local function applyAnimationPack(idsPack)
+	task.spawn(function()
+		local character = player.Character or player.CharacterAdded:Wait();
+		local animateScript = character:WaitForChild("Animate", 5);
+		if not animateScript then
+			return;
+		end
+		animateScript.Disabled = true;
+		for name, id in pairs(idsPack) do
+			local folder = animateScript:FindFirstChild(name) or animateScript:FindFirstChild(name:gsub("^%l", string.upper) .. "Anim") or animateScript:FindFirstChild(name:upper());
+			if folder then
+				local animName = "Animation1";
+				if (name == "idle2") then
+					animName = "Animation2";
+				elseif (name == "idle3") then
+					animName = "Animation3";
+				elseif (name == "swimidle") then
+					animName = "SwimIdle";
+				elseif (name == "walk") then
+					animName = "WalkAnim";
+				elseif (name == "run") then
+					animName = "RunAnim";
+				elseif (name == "jump") then
+					animName = "JumpAnim";
+				elseif (name == "fall") then
+					animName = "FallAnim";
+				elseif (name == "climb") then
+					animName = "ClimbAnim";
+				elseif (name == "toolnone") then
+					animName = "ToolNoneAnim";
+				elseif (name == "toolslash") then
+					animName = "ToolSlashAnim";
+				elseif (name == "toollunge") then
+					animName = "ToolLungeAnim";
+				elseif (name == "sit") then
+					animName = "SitAnim";
+				elseif (name == "wave") then
+					animName = "WaveAnim";
+				elseif (name == "point") then
+					animName = "PointAnim";
+				elseif (name == "cheer") then
+					animName = "CheerAnim";
+				elseif (name == "laugh") then
+					animName = "LaughAnim";
+				elseif (name == "stylishpose") then
+					animName = "StylishPose";
+				elseif (name == "ninjapose") then
+					animName = "NinjaPose";
+				elseif (name == "elderpose") then
+					animName = "ElderPose";
+				end
+				local anim = folder:FindFirstChild(animName);
+				if (anim and anim:IsA("Animation")) then
+					anim.AnimationId = id;
+				end
+			end
+		end
+		local function clearPose(folderName, animName)
+			local folder = animateScript:FindFirstChild(folderName);
+			if folder then
+				local anim = folder:FindFirstChild(animName);
+				if (anim and anim:IsA("Animation")) then
+					anim.AnimationId = "";
+				end
+			end
+		end
+		clearPose("stylishpose", "StylishPose");
+		clearPose("ninjapose", "NinjaPose");
+		clearPose("elderpose", "ElderPose");
+		task.wait();
+		animateScript.Disabled = false;
+	end);
+end
+player.CharacterAdded:Connect(function(newChar)
+	if currentActivePack then
+		applyAnimationPack(currentActivePack);
+	end
+end);
+local animationPacks = {Ninja={walk="rbxassetid://10921162768",run="rbxassetid://10921157929",jump="rbxassetid://10921160088",fall="rbxassetid://10921159222",climb="rbxassetid://10921154678",idle="rbxassetid://10921155160",ninjapose="rbxassetid://10921156883",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",swim="rbxassetid://10922757002",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Zombie={walk="rbxassetid://10921355261",run="rbxassetid://616163682",jump="rbxassetid://10921351278",fall="rbxassetid://10921350320",climb="rbxassetid://10921343576",toolnone="rbxassetid://507768375",idle="rbxassetid://10921347258"},Stylish={walk="rbxassetid://109168724482748",run="rbxassetid://81024476153754",jump="rbxassetid://116936326516985",fall="rbxassetid://92294537340807",climb="rbxassetid://119377220967554",idle="rbxassetid://133806214992291",stylishpose="rbxassetid://87105332133518",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",swim="rbxassetid://134591743181628",swimidle="rbxassetid://98854111361360",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Ghost={walk="rbxassetid://122150855457006",run="rbxassetid://82598234841035",jump="rbxassetid://75290611992385",fall="rbxassetid://98600215928904",climb="rbxassetid://88763136693023",idle="rbxassetid://122257458498464",stylishpose="rbxassetid://89262795687364",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",swim="rbxassetid://133308483266208",swimidle="rbxassetid://109346520324160",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Mage={walk="rbxassetid://84782014405060",run="rbxassetid://85232146719894",jump="rbxassetid://140300561900880",fall="rbxassetid://129591520941189",climb="rbxassetid://94364927317793",idle="rbxassetid://133226513780673",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",swim="rbxassetid://117741052845105",swimidle="rbxassetid://133871172755161",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Levitation={walk="rbxassetid://83842218823011",run="rbxassetid://118320322718866",jump="rbxassetid://109996626521204",fall="rbxassetid://95603166884636",climb="rbxassetid://97824616490448",idle="rbxassetid://110211186840347",stylishpose="rbxassetid://99129837931148",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",swim="rbxassetid://134530128383903",swimidle="rbxassetid://94922130551805",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Elder={walk="rbxassetid://10921111375",run="rbxassetid://10921104374",jump="rbxassetid://10921107367",fall="rbxassetid://10921105765",climb="rbxassetid://10921100400",idle="rbxassetid://10921101664",elderpose="rbxassetid://10921103538",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",swim="rbxassetid://10921108971",swimidle="rbxassetid://1092110146",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Bicycle={walk="rbxassetid://98707881660541",run="rbxassetid://102775737211919",jump="rbxassetid://129144847881258",fall="rbxassetid://110684787086498",climb="rbxassetid://88267082364595",idle="rbxassetid://126390120399173",idle2="rbxassetid://136791517336633",idle3="rbxassetid://14366558676",swim="rbxassetid://116700888013068",swimidle="rbxassetid://87621024705272",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"},Bubbly={walk="rbxassetid://90478085024465",run="rbxassetid://134824450619865",jump="rbxassetid://121454505477205",fall="rbxassetid://94788218468396",climb="rbxassetid://12114583950231",idle="rbxassetid://98281136301627",swim="rbxassetid://105962919001086",swimidle="rbxassetid://129126268464847",stylishpose="rbxassetid://133117300343405",toolnone="rbxassetid://507768375",toollunge="rbxassetid://522638767",toolslash="rbxassetid://522635514",sit="rbxassetid://2506281703",cheer="rbxassetid://507770677",laugh="rbxassetid://507770818",wave="rbxassetid://507770239",point="rbxassetid://507770453"}};
+	dropdownRef = AnimsTab:Dropdown({Title="Select Pack",Values={"None","Ninja","Zombie","Stylish","Ghost","Mage","Levitation","Elder","Bicycle","Bubbly"},Value=savedAnimPack,Callback=function(Value)
+		Config.set("AnimationPack", Value);
+		if (Value == "None") then
+			currentActivePack = nil;
+			return;
+		end
+		local pack = animationPacks[Value];
+		if pack then
+			currentActivePack = pack;
+			applyAnimationPack(pack);
+		end
+	end});
+    if savedAnimPack ~= "None" and animationPacks[savedAnimPack] then
+        currentActivePack = animationPacks[savedAnimPack];
+        applyAnimationPack(currentActivePack);
+    end
+AnimsTab:Section({Title="Emotes"});
+local EmoteTrack;
+local Emotes = {["YB Jump"]="15609995579",Dance="10714340543",Bubly="93120341268524",Dance1="114774556469581",Dance2="88050523705839",Lazy="92747295139963",Dance3="104748118296461",BestOfAll="74430100028293",Emote1="82238508652742"};
+local function StopEmote()
+	if EmoteTrack then
+		EmoteTrack:Stop();
+		EmoteTrack:Destroy();
+		EmoteTrack = nil;
+	end
+end
+local function PlayEmote(AnimationId)
+	StopEmote();
+	local Character = player.Character or player.CharacterAdded:Wait();
+	local Humanoid = Character:WaitForChild("Humanoid");
+	local Animator = Humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator", Humanoid);
+	local Animation = Instance.new("Animation");
+	Animation.AnimationId = "rbxassetid://" .. AnimationId;
+	EmoteTrack = Animator:LoadAnimation(Animation);
+	EmoteTrack.Priority = Enum.AnimationPriority.Action;
+	EmoteTrack.Looped = true;
+	EmoteTrack:Play();
+end
+local function ConnectHumanoid(character)
+	local humanoid = character:WaitForChild("Humanoid");
+	humanoid.Running:Connect(function(speed)
+		if (speed > 0) then
+			StopEmote();
+		end
+	end);
+end
+if player.Character then
+	ConnectHumanoid(player.Character);
+end
+player.CharacterAdded:Connect(ConnectHumanoid);
+AnimsTab:Dropdown({Title="Select Emote",Values={"None","YB Jump","Dance","Bubly","Dance1","Dance2","Lazy","Dance3","BestOfAll","Emote1"},Value="None",Callback=function(Value)
+	if (Value == "None") then
+		StopEmote();
+		return;
+	end
+	local Id = Emotes[Value];
+	if Id then
+		PlayEmote(Id);
+	end
+end});
+local PerformanceTab = Window:Tab({Title="FPS ⚡️",Icon="gauge"});
+local PerformanceSection = PerformanceTab:Section({Title="🚀 Turbo FPS"});
+	local function ApplyTurboFPS(Value)
+		if Value then
+			local Lighting = game:GetService("Lighting");
+			local Terrain = workspace:FindFirstChildOfClass("Terrain");
+			Lighting.GlobalShadows = false;
+			Lighting.Brightness = 1;
+			Lighting.EnvironmentDiffuseScale = 0;
+			Lighting.EnvironmentSpecularScale = 0;
+			Lighting.FogEnd = math.huge;
+			Lighting.ClockTime = 14;
+			pcall(function()
+				settings().Rendering.QualityLevel = Enum.QualityLevel.Level01;
+			end);
+			if Terrain then
+				Terrain.WaterWaveSize = 0;
+				Terrain.WaterWaveSpeed = 0;
+				Terrain.WaterReflectance = 0;
+				Terrain.WaterTransparency = 1;
+			end
+			for _, v in ipairs(Lighting:GetChildren()) do
+				if (v:IsA("BloomEffect") or v:IsA("BlurEffect") or v:IsA("ColorCorrectionEffect") or v:IsA("SunRaysEffect") or v:IsA("DepthOfFieldEffect")) then
+					v.Enabled = false;
+				end
+			end
+			local function optimize(obj)
+				if obj:IsA("BasePart") then
+					obj.Material = Enum.Material.SmoothPlastic;
+					obj.CastShadow = false;
+					obj.Reflectance = 0;
+				elseif (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles")) then
+					obj.Enabled = false;
+				elseif obj:IsA("Explosion") then
+					obj.BlastPressure = 0;
+					obj.BlastRadius = 0;
+				end
+			end
+			for _, v in ipairs(workspace:GetDescendants()) do
+				optimize(v);
+			end
+			workspace.DescendantAdded:Connect(optimize);
+		end
+	end
+	PerformanceSection:Toggle({Title="🚀 Turbo FPS",Desc="Optimizes graphics to improve performance.",Value=turboFPSEnabled,Callback=function(Value)
+		Config.set("TurboFPS", Value);
+		ApplyTurboFPS(Value);
+	end});
+	if turboFPSEnabled then ApplyTurboFPS(true) end
+local SettingsTab = Window:Tab({Title="Settings",Icon="palette"});
+SettingsTab:Section({Title="Themes"});
+	SettingsTab:Dropdown({Title="Select Theme",Values={"Black","Midnight","Red","Crimson","Amber","Rose","Emerald","Sky","Violet","White","Rainbow","Plant","Indigo","Soft"},Value=savedTheme,Callback=function(Theme)
+		Config.set("Theme", Theme);
+		WindUI:SetTheme(Themes[Theme]);
+		WindUI:Notify({Title="Theme",Content=("Theme applied: " .. Theme),Duration=2});
+	end});
+
+    -- Injetando Logo no fundo da aba Settings
+    pcall(function()
+        local container = SettingsTab.Page or (SettingsTab.Container) or (SettingsTab.Frame)
+        if not container then
+            -- Tentar encontrar pelo nome da aba no Window
+            container = Window.Window:FindFirstChild("Settings", true)
+        end
+        
+        if container then
+            local introUrl = "https://cdn.discordapp.com/attachments/1486172878218199121/1533610380050436329/93294188-5A8A-45BF-8DA0-1272E198D90B.png?ex=6a711d77&is=6a6fcbf7&hm=9fe43aefbfc081018cb53fcc3df5c47f6993f353b6c1a54d39c777d3e9f33989&"
+            local fileName = "AAV_Intro_Asset.png"
+            local imageId = (isfile and isfile(fileName) and getcustomasset) and getcustomasset(fileName) or introUrl
+
+            local bgLogo = Instance.new("ImageLabel")
+            bgLogo.Name = "SettingsBackgroundLogo"
+            bgLogo.Parent = container
+            bgLogo.AnchorPoint = Vector2.new(0.5, 0.5)
+            bgLogo.BackgroundTransparency = 1
+            bgLogo.Position = UDim2.new(0.5, 0, 0.5, 0)
+            bgLogo.Size = UDim2.new(0, 250, 0, 250)
+            bgLogo.ImageTransparency = 0.9 -- Bem transparente como pedido
+            bgLogo.ScaleType = Enum.ScaleType.Fit
+            bgLogo.ZIndex = -1
+            bgLogo.Image = imageId
+        end
+    end)
+local InfoTab = Window:Tab({Title="Information",Icon="info"});
+InfoTab:Paragraph({Title="📢 Important Information",Desc=[[
+Excessive use of Kill Aura or AutoShoot may increase the risk of sanctions.
+These functions are still being optimized to improve their stability and performance.
+💬 If you find bugs or have suggestions, join our Discord server.
+❤️ Thank you for using AAV Hub!
+]]});
+InfoTab:Button({Title="📋 Copy Discord Link",Desc="Join our official server",Callback=function()
+	local Link = "https://discord.gg/aavscripts";
+	if setclipboard then
+		setclipboard(Link);
+		WindUI:Notify({Title="✅ Link Copied",Content="The Discord link has been copied to the clipboard.",Duration=3,Icon="clipboard"});
+	else
+		WindUI:Notify({Title="❌ Error",Content="Your executor does not support copying to the clipboard.",Duration=3,Icon="triangle-alert"});
+	end
+end});
